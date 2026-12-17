@@ -1,6 +1,6 @@
 module github.com/yutachaos/kube-job-notifier
 
-go 1.25.0
+go 1.26
 
 toolchain go1.27.5
 
@@ -14,7 +14,7 @@ require (
 	k8s.io/apimachinery v0.35.3
 	k8s.io/client-go v0.35.3
 	k8s.io/klog v1.0.0
-	k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3
+	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd
 )
 
 require (
