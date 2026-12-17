@@ -2,6 +2,7 @@ package notification
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -582,6 +583,38 @@ func TestUploadLogChannel(t *testing.T) {
 			})
 
 			assert.NoError(t, err)
+			mc.AssertExpectations(t)
+		})
+	}
+}
+
+func TestNotifyWhenLogUploadFails(t *testing.T) {
+	os.Setenv("SLACK_SUCCEEDED_NOTIFY", "true")
+	os.Setenv("SLACK_FAILED_NOTIFY", "true")
+	defer os.Unsetenv("SLACK_SUCCEEDED_NOTIFY")
+	defer os.Unsetenv("SLACK_FAILED_NOTIFY")
+
+	param := MessageTemplateParam{JobName: "the-job", Namespace: "default", Log: "job log"}
+
+	tests := []struct {
+		name   string
+		notify func(s slack) error
+	}{
+		{"success", func(s slack) error { return s.NotifySuccess(param) }},
+		{"failed", func(s slack) error { return s.NotifyFailed(param) }},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			mc := &MockSlackClient{}
+			mc.On("UploadFileContext", mock.Anything, mock.AnythingOfType("slack.UploadFileParameters")).
+				Return(nil, errors.New("missing_scope"))
+			mc.On("PostMessage", "default_channel", mock.AnythingOfType("[]slack.MsgOption")).
+				Return("C123", "timestamp", nil)
+
+			s := slack{client: mc, channel: "default_channel", channelID: "C123", username: "job_notifier"}
+
+			assert.NoError(t, test.notify(s))
 			mc.AssertExpectations(t)
 		})
 	}

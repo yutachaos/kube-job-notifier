@@ -139,12 +139,7 @@ func (s slack) NotifySuccess(messageParam MessageTemplateParam) (err error) {
 	s = s.withChannel(os.Getenv("SLACK_SUCCEED_CHANNEL"))
 	s = s.withChannel(getSlackChannel(messageParam.Annotations, successAnnotationName))
 	if messageParam.Log != "" {
-		file, err := s.uploadLog(messageParam)
-		if err != nil {
-			klog.Errorf("Template execute failed %s\n", err)
-			return err
-		}
-		messageParam.Log = file.Permalink
+		messageParam.Log = s.logLink(messageParam)
 	}
 
 	messageParam.CompletionTime, messageParam.ExecutionTime = messageParam.calculateExecutionTime()
@@ -181,12 +176,7 @@ func (s slack) NotifyFailed(messageParam MessageTemplateParam) (err error) {
 	s = s.withChannel(os.Getenv("SLACK_FAILED_CHANNEL"))
 	s = s.withChannel(getSlackChannel(messageParam.Annotations, failedAnnotationName))
 	if messageParam.Log != "" {
-		file, err := s.uploadLog(messageParam)
-		if err != nil {
-			klog.Errorf("Template execute failed %s\n", err)
-			return err
-		}
-		messageParam.Log = file.Permalink
+		messageParam.Log = s.logLink(messageParam)
 	}
 
 	messageParam.CompletionTime, messageParam.ExecutionTime = messageParam.calculateExecutionTime()
@@ -254,6 +244,17 @@ func (s slack) notify(attachment slackapi.Attachment) (err error) {
 
 	klog.Infof("Message successfully sent to channel %s at %s", channelID, timestamp)
 	return err
+}
+
+// logLink uploads the log and returns its permalink. It returns "" when the
+// upload fails so that the notification is still sent without the link.
+func (s slack) logLink(param MessageTemplateParam) string {
+	file, err := s.uploadLog(param)
+	if err != nil {
+		klog.Errorf("Log upload failed, notifying without log link: %s", err)
+		return ""
+	}
+	return file.Permalink
 }
 
 func (s slack) uploadLog(param MessageTemplateParam) (file *slackapi.File, err error) {
