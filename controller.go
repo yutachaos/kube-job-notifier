@@ -87,7 +87,7 @@ func NewController(
 	}
 
 	klog.Info("Setting event handlers")
-	jobInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+	jobInformer.Informer().AddEventHandler(asyncHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(new any) {
 			newJob := new.(*batchv1.Job)
 			klog.Infof("Job added: %v", newJob.Status)
@@ -250,9 +250,23 @@ func NewController(
 			deletedJob := obj.(*batchv1.Job)
 			notifiedJobs.Delete(deletedJob.Name)
 		},
-	})
+	}))
 
 	return controller
+}
+
+// asyncHandler runs add/update handlers in their own goroutine so that a job
+// waiting for its pod does not block notifications for other jobs.
+func asyncHandler(h cache.ResourceEventHandlerFuncs) cache.ResourceEventHandlerFuncs {
+	return cache.ResourceEventHandlerFuncs{
+		AddFunc: func(obj any) {
+			go h.AddFunc(obj)
+		},
+		UpdateFunc: func(oldObj, newObj any) {
+			go h.UpdateFunc(oldObj, newObj)
+		},
+		DeleteFunc: h.DeleteFunc,
+	}
 }
 
 // Run is Kubernetes Controller execute method
