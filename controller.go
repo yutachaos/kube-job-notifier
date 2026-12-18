@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/thoas/go-funk"
 	"github.com/yutachaos/kube-job-notifier/pkg/monitoring"
 	"github.com/yutachaos/kube-job-notifier/pkg/notification"
 	batchv1 "k8s.io/api/batch/v1"
@@ -92,10 +91,7 @@ func NewController(
 			newJob := new.(*batchv1.Job)
 			klog.Infof("Job added: %v", newJob.Status)
 
-			cronJob, err := getCronJobNameFromOwnerReferences(kubeclientset, newJob)
-			if err != nil {
-				klog.Errorf("Get cronjob failed: %v", err)
-			}
+			cronJob := getCronJobNameFromOwnerReferences(newJob)
 
 			if regex != nil && !regex.MatchString(cronJob) {
 				return
@@ -146,10 +142,7 @@ func NewController(
 			klog.Infof("oldJob.Status:%v", oldJob.Status)
 			klog.Infof("newJob.Status:%v", newJob.Status)
 
-			cronJobName, err := getCronJobNameFromOwnerReferences(kubeclientset, newJob)
-			if err != nil {
-				klog.Errorf("Get cronjob failed: %v", err)
-			}
+			cronJobName := getCronJobNameFromOwnerReferences(newJob)
 
 			if regex != nil && !regex.MatchString(cronJobName) {
 				return
@@ -342,27 +335,13 @@ func getPodFromControllerUID(kubeclientset kubernetes.Interface, job *batchv1.Jo
 	return jobPod, nil
 }
 
-func getCronJobNameFromOwnerReferences(kubeclientset kubernetes.Interface, job *batchv1.Job) (cronJobName string, err error) {
-	ownerReferences, ok := funk.Filter(job.OwnerReferences,
-		func(ownerReference metav1.OwnerReference) bool {
-			return ownerReference.Kind == "CronJob"
-		}).([]metav1.OwnerReference)
-	if !ok || len(ownerReferences) == 0 {
-		return cronJobName, err
+func getCronJobNameFromOwnerReferences(job *batchv1.Job) string {
+	for _, ref := range job.OwnerReferences {
+		if ref.Kind == "CronJob" {
+			return ref.Name
+		}
 	}
-
-	cronJobV1, err := kubeclientset.BatchV1().CronJobs(job.Namespace).Get(context.TODO(),
-		ownerReferences[0].Name,
-		metav1.GetOptions{
-			TypeMeta: metav1.TypeMeta{
-				Kind:       ownerReferences[0].Kind,
-				APIVersion: ownerReferences[0].APIVersion,
-			},
-		})
-	if err == nil {
-		return cronJobV1.Name, nil
-	}
-	return cronJobName, err
+	return ""
 }
 
 func getLogMode(annotations map[string]string, annotationName string) logMode {
