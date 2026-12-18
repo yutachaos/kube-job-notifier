@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -380,24 +379,52 @@ func getJobLogs(clientset kubernetes.Interface, pod corev1.Pod, cronJobName stri
 	}
 }
 
+// maxPodLogBytes caps the log kept per container. The tail is kept because
+// failures usually show up at the end of the log.
+const maxPodLogBytes = 1 << 20
+
+const truncatedLogPrefix = "... (log truncated, showing the last 1MiB)\n"
+
 func getPodLogs(clientset kubernetes.Interface, pod corev1.Pod, containerName string) string {
 	req := clientset.CoreV1().Pods(pod.Namespace).GetLogs(pod.Name, &corev1.PodLogOptions{Container: containerName})
 	podLogs, err := req.Stream(context.TODO())
 	if err != nil {
 		return err.Error()
 	}
-	buf := new(bytes.Buffer)
-	_, err = io.Copy(buf, podLogs)
-	if err != nil {
-		return err.Error()
-	}
-	str := buf.String()
-	err = podLogs.Close()
+	defer podLogs.Close()
 
+	str, err := readTail(podLogs, maxPodLogBytes)
 	if err != nil {
 		return err.Error()
 	}
 	return str
+}
+
+// readTail reads r to the end, keeping only the last max bytes in memory.
+func readTail(r io.Reader, max int) (string, error) {
+	w := &tailWriter{max: max}
+	if _, err := io.Copy(w, r); err != nil {
+		return "", err
+	}
+	if w.truncated {
+		return truncatedLogPrefix + string(w.buf), nil
+	}
+	return string(w.buf), nil
+}
+
+type tailWriter struct {
+	buf       []byte
+	max       int
+	truncated bool
+}
+
+func (w *tailWriter) Write(p []byte) (int, error) {
+	w.buf = append(w.buf, p...)
+	if over := len(w.buf) - w.max; over > 0 {
+		w.buf = w.buf[over:]
+		w.truncated = true
+	}
+	return len(p), nil
 }
 
 func waitForPodRunning(clientset kubernetes.Interface, pod corev1.Pod) error {
