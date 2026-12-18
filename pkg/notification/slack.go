@@ -5,7 +5,9 @@ import (
 	"context"
 	"fmt"
 	"html/template"
+	"net/http"
 	"os"
+	"time"
 
 	slackapi "github.com/slack-go/slack"
 	"k8s.io/klog"
@@ -51,6 +53,10 @@ type slack struct {
 	username  string
 }
 
+// slackTimeout bounds each Slack API call so a hung request cannot block
+// notifications indefinitely.
+const slackTimeout = 30 * time.Second
+
 func newSlack() (slack, error) {
 	ctx := context.Background()
 	token := os.Getenv("SLACK_TOKEN")
@@ -58,7 +64,7 @@ func newSlack() (slack, error) {
 		return slack{}, fmt.Errorf("please set slack client")
 	}
 
-	newSlack := slackapi.New(token)
+	newSlack := slackapi.New(token, slackapi.OptionHTTPClient(&http.Client{Timeout: slackTimeout}))
 
 	client := slack{
 		client: newSlack,

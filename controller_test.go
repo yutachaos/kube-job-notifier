@@ -2,7 +2,9 @@ package main
 
 import (
 	"errors"
+	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -495,6 +497,39 @@ func TestWaitForJobPod(t *testing.T) {
 		}
 		if *calls != 3 {
 			t.Errorf("expected 3 list calls, got %d", *calls)
+		}
+	})
+}
+
+func TestReadTail(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		max   int
+		want  string
+	}{
+		{"shorter than limit", "hello", 10, "hello"},
+		{"exactly at limit", "0123456789", 10, "0123456789"},
+		{"longer than limit keeps the tail", "0123456789abcdef", 10, truncatedLogPrefix + "6789abcdef"},
+		{"empty", "", 10, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// iotest.OneByteReader forces many small writes into the tail buffer.
+			got, err := readTail(iotest.OneByteReader(strings.NewReader(tt.input)), tt.max)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("expected %q, got %q", tt.want, got)
+			}
+		})
+	}
+
+	t.Run("returns read error", func(t *testing.T) {
+		if _, err := readTail(iotest.ErrReader(errors.New("stream broken")), 10); err == nil {
+			t.Fatal("expected error, got nil")
 		}
 	})
 }
