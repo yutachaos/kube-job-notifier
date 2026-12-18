@@ -14,133 +14,48 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	core "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
-	utilpointer "k8s.io/utils/pointer"
 )
 
-func TestIsCompletedJob(t *testing.T) {
+func TestJobFinishedTransition(t *testing.T) {
+	cond := func(types ...batchv1.JobConditionType) *batchv1.Job {
+		job := &batchv1.Job{}
+		for _, ct := range types {
+			job.Status.Conditions = append(job.Status.Conditions, batchv1.JobCondition{Type: ct, Status: v1.ConditionTrue})
+		}
+		return job
+	}
 
 	tests := []struct {
-		Name     string
-		job      *batchv1.Job
-		pods     *v1.PodList
-		expected bool
+		name          string
+		oldJob        *batchv1.Job
+		newJob        *batchv1.Job
+		wantSucceeded bool
+		wantFailed    bool
 	}{
+		{"still running", cond(), cond(), false, false},
+		{"pod failed but job retries", &batchv1.Job{}, &batchv1.Job{Status: batchv1.JobStatus{Failed: 1}}, false, false},
+		{"one of several completions succeeded", &batchv1.Job{}, &batchv1.Job{Status: batchv1.JobStatus{Succeeded: 1}}, false, false},
+		{"job completed", cond(), cond(batchv1.JobComplete), true, false},
+		{"job completed after success criteria met", cond(batchv1.JobSuccessCriteriaMet), cond(batchv1.JobSuccessCriteriaMet, batchv1.JobComplete), true, false},
+		{"job failed after exhausting retries", cond(), cond(batchv1.JobFailed), false, true},
+		{"job failed after failure target", cond(batchv1.JobFailureTarget), cond(batchv1.JobFailureTarget, batchv1.JobFailed), false, true},
+		{"already completed", cond(batchv1.JobComplete), cond(batchv1.JobComplete), false, false},
+		{"already failed", cond(batchv1.JobFailed), cond(batchv1.JobFailed), false, false},
 		{
-			"Job is succeeded",
-			&batchv1.Job{
-				ObjectMeta: metav1.ObjectMeta{UID: "test"},
-				Spec:       batchv1.JobSpec{BackoffLimit: utilpointer.Int32Ptr(0)},
-				Status:     batchv1.JobStatus{Succeeded: 1},
-			},
-			&v1.PodList{
-				TypeMeta: metav1.TypeMeta{},
-				ListMeta: metav1.ListMeta{},
-				Items: []v1.Pod{
-					{
-						ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{searchLabel: "test"}},
-						Spec:       v1.PodSpec{},
-						Status:     v1.PodStatus{},
-					},
-				},
-			},
-			true,
-		},
-		{
-			"Job is completed",
-			&batchv1.Job{
-				ObjectMeta: metav1.ObjectMeta{UID: "test"},
-				Spec:       batchv1.JobSpec{BackoffLimit: utilpointer.Int32Ptr(0)},
-				Status:     batchv1.JobStatus{},
-			},
-			&v1.PodList{
-				TypeMeta: metav1.TypeMeta{},
-				ListMeta: metav1.ListMeta{},
-				Items: []v1.Pod{
-					{
-						ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{searchLabel: "test"}},
-						Spec:       v1.PodSpec{},
-						Status:     v1.PodStatus{},
-					},
-				},
-			},
-			true,
-		},
-		{
-			"Job is completed when retried",
-			&batchv1.Job{
-				ObjectMeta: metav1.ObjectMeta{UID: "test"},
-				Spec:       batchv1.JobSpec{BackoffLimit: utilpointer.Int32Ptr(3)},
-				Status:     batchv1.JobStatus{},
-			},
-			&v1.PodList{
-				TypeMeta: metav1.TypeMeta{},
-				ListMeta: metav1.ListMeta{},
-				Items: []v1.Pod{
-					{
-						ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{searchLabel: "test"}},
-						Spec:       v1.PodSpec{},
-						Status:     v1.PodStatus{},
-					},
-					{
-						ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{searchLabel: "test"}},
-						Spec:       v1.PodSpec{},
-						Status:     v1.PodStatus{},
-					},
-					{
-						ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{searchLabel: "test"}},
-						Spec:       v1.PodSpec{},
-						Status:     v1.PodStatus{},
-					},
-					{
-						ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{searchLabel: "test"}},
-						Spec:       v1.PodSpec{},
-						Status:     v1.PodStatus{},
-					},
-				},
-			}, true,
-		},
-		{
-			"Job is not completed",
-			&batchv1.Job{
-				ObjectMeta: metav1.ObjectMeta{UID: "test"},
-				Spec:       batchv1.JobSpec{BackoffLimit: utilpointer.Int32Ptr(3)},
-				Status:     batchv1.JobStatus{},
-			},
-			&v1.PodList{
-				TypeMeta: metav1.TypeMeta{},
-				ListMeta: metav1.ListMeta{},
-				Items: []v1.Pod{
-					{
-						ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{searchLabel: "test"}},
-						Spec:       v1.PodSpec{},
-						Status:     v1.PodStatus{},
-					},
-					{
-						ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{searchLabel: "test"}},
-						Spec:       v1.PodSpec{},
-						Status:     v1.PodStatus{},
-					},
-					{
-						ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{searchLabel: "test"}},
-						Spec:       v1.PodSpec{},
-						Status:     v1.PodStatus{},
-					},
-				},
-			}, false,
+			"condition present but not true",
+			cond(),
+			&batchv1.Job{Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: v1.ConditionFalse}}}},
+			false, false,
 		},
 	}
 
-	for _, test := range tests {
-		t.Run(test.Name, func(t *testing.T) {
-			fakeClient := &fake.Clientset{}
-			fakeClient = addListPodsReactor(fakeClient, test.pods)
-			job := test.job
-
-			result := isCompletedJob(fakeClient, job)
-			if result != test.expected {
-				t.Errorf("In test case %s, expext:%v, got  %v", test.Name, test.expected, result)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotSucceeded, gotFailed := jobFinishedTransition(tt.oldJob, tt.newJob)
+			if gotSucceeded != tt.wantSucceeded || gotFailed != tt.wantFailed {
+				t.Errorf("got (succeeded=%t, failed=%t), want (succeeded=%t, failed=%t)",
+					gotSucceeded, gotFailed, tt.wantSucceeded, tt.wantFailed)
 			}
-
 		})
 	}
 }
@@ -367,29 +282,38 @@ func TestGetPodFromControllerUID(t *testing.T) {
 		}
 	})
 
-	t.Run("list limit covers every attempt pod", func(t *testing.T) {
-		retriedBackoffLimit := int32(2)
-		retriedJob := &batchv1.Job{
-			ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default", UID: "test-uid"},
-			Spec:       batchv1.JobSpec{BackoffLimit: &retriedBackoffLimit},
+	t.Run("returns most recently created pod regardless of name order", func(t *testing.T) {
+		base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		pods := &v1.PodList{
+			Items: []v1.Pod{
+				{ObjectMeta: metav1.ObjectMeta{Name: "test-job-abcde", Labels: map[string]string{searchLabel: "test-uid"}, CreationTimestamp: metav1.NewTime(base.Add(2 * time.Minute))}},
+				{ObjectMeta: metav1.ObjectMeta{Name: "test-job-fghij", Labels: map[string]string{searchLabel: "test-uid"}, CreationTimestamp: metav1.NewTime(base)}},
+				{ObjectMeta: metav1.ObjectMeta{Name: "test-job-klmno", Labels: map[string]string{searchLabel: "test-uid"}, CreationTimestamp: metav1.NewTime(base.Add(time.Minute))}},
+			},
 		}
+		fakeClient := addListPodsReactor(&fake.Clientset{}, pods)
+		got, err := getPodFromControllerUID(fakeClient, job)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.Name != "test-job-abcde" {
+			t.Errorf("expected test-job-abcde, got %s", got.Name)
+		}
+	})
 
-		var gotLimit int64
+	t.Run("lists pods without a limit", func(t *testing.T) {
+		var gotLimit int64 = -1
 		fakeClient := &fake.Clientset{}
 		fakeClient.AddReactor("list", "pods", func(action core.Action) (handled bool, ret runtime.Object, err error) {
 			gotLimit = action.(core.ListActionImpl).ListOptions.Limit
-			return true, &v1.PodList{
-				Items: []v1.Pod{
-					{ObjectMeta: metav1.ObjectMeta{Name: "pod-1", Labels: map[string]string{searchLabel: "test-uid"}}},
-				},
-			}, nil
+			return true, &v1.PodList{Items: []v1.Pod{{ObjectMeta: metav1.ObjectMeta{Name: "pod-1", Labels: map[string]string{searchLabel: "test-uid"}}}}}, nil
 		})
 
-		if _, err := getPodFromControllerUID(fakeClient, retriedJob); err != nil {
+		if _, err := getPodFromControllerUID(fakeClient, job); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if want := int64(retriedBackoffLimit) + 1; gotLimit != want {
-			t.Errorf("expected list limit %d, got %d", want, gotLimit)
+		if gotLimit != 0 {
+			t.Errorf("expected no list limit, got %d", gotLimit)
 		}
 	})
 }
