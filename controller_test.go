@@ -320,72 +320,29 @@ func TestGetPodFromControllerUID(t *testing.T) {
 }
 
 func TestGetCronJobNameFromOwnerReferences(t *testing.T) {
-	t.Run("returns empty string when no owner references", func(t *testing.T) {
-		job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default"}}
-		fakeClient := fake.NewSimpleClientset()
-		got, err := getCronJobNameFromOwnerReferences(fakeClient, job)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if got != "" {
-			t.Errorf("expected empty string, got %q", got)
-		}
-	})
+	tests := []struct {
+		name   string
+		owners []metav1.OwnerReference
+		want   string
+	}{
+		{"no owner references", nil, ""},
+		{"owned by CronJob", []metav1.OwnerReference{{Kind: "CronJob", Name: "my-cronjob", APIVersion: "batch/v1"}}, "my-cronjob"},
+		{"owned by something else", []metav1.OwnerReference{{Kind: "Workflow", Name: "my-workflow"}}, ""},
+		{
+			"CronJob among several owners",
+			[]metav1.OwnerReference{{Kind: "Workflow", Name: "my-workflow"}, {Kind: "CronJob", Name: "my-cronjob"}},
+			"my-cronjob",
+		},
+	}
 
-	t.Run("returns CronJob name when BatchV1 CronJob exists", func(t *testing.T) {
-		cronJob := &batchv1.CronJob{
-			ObjectMeta: metav1.ObjectMeta{Name: "my-cronjob", Namespace: "default"},
-		}
-		fakeClient := fake.NewSimpleClientset(cronJob)
-		isController := true
-		job := &batchv1.Job{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "my-cronjob-abc",
-				Namespace: "default",
-				OwnerReferences: []metav1.OwnerReference{
-					{
-						Kind:       "CronJob",
-						Name:       "my-cronjob",
-						APIVersion: "batch/v1",
-						Controller: &isController,
-					},
-				},
-			},
-		}
-		got, err := getCronJobNameFromOwnerReferences(fakeClient, job)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if got != "my-cronjob" {
-			t.Errorf("expected my-cronjob, got %q", got)
-		}
-	})
-
-	t.Run("returns error when CronJob not found", func(t *testing.T) {
-		fakeClient := fake.NewSimpleClientset()
-		isController := true
-		job := &batchv1.Job{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "missing-cronjob-abc",
-				Namespace: "default",
-				OwnerReferences: []metav1.OwnerReference{
-					{
-						Kind:       "CronJob",
-						Name:       "missing-cronjob",
-						APIVersion: "batch/v1",
-						Controller: &isController,
-					},
-				},
-			},
-		}
-		got, err := getCronJobNameFromOwnerReferences(fakeClient, job)
-		if err == nil {
-			t.Fatal("expected error, got nil")
-		}
-		if got != "" {
-			t.Errorf("expected empty string on error, got %q", got)
-		}
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "test-job", OwnerReferences: tt.owners}}
+			if got := getCronJobNameFromOwnerReferences(job); got != tt.want {
+				t.Errorf("expected %q, got %q", tt.want, got)
+			}
+		})
+	}
 }
 
 func TestWaitForPodRunning(t *testing.T) {
