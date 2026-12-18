@@ -31,7 +31,6 @@ import (
 
 const (
 	controllerAgentName = "cronjob-controller"
-	intTrue             = 1
 	searchLabel         = "controller-uid"
 
 	logModeAnnotationName = "kube-job-notifier/log-mode"
@@ -155,32 +154,14 @@ func NewController(
 				return
 			}
 
-			klog.Infof("Job %s: CreationTime=%v, ServerStartTime=%v, TimeDiff=%.2f seconds",
-				newJob.Name, newJob.CreationTimestamp, serverStartTime,
-				newJob.CreationTimestamp.Sub(serverStartTime).Seconds())
-
-			if newJob.CreationTimestamp.Sub(serverStartTime).Seconds() < 0 {
-				klog.Infof("Job %s: Skipping notification - Job created before server start", newJob.Name)
-				return
-			}
-
-			oldSucceeded := oldJob.Status.Succeeded == intTrue
-			newSucceeded := newJob.Status.Succeeded == intTrue
-			oldFailed := oldJob.Status.Failed == intTrue
-			newFailed := newJob.Status.Failed == intTrue
-
-			if oldSucceeded == newSucceeded && oldFailed == newFailed {
-				klog.V(4).Infof("Job %s: Status unchanged, skipping notification", newJob.Name)
+			newSucceeded, newFailed := jobFinishedTransition(oldJob, newJob)
+			if !newSucceeded && !newFailed {
+				klog.V(4).Infof("Job %s: Not finished in this update, skipping notification", newJob.Name)
 				return
 			}
 
 			if v, ok := notifiedJobs.Load(newJob.Name); ok && v.(bool) {
 				klog.Infof("Job %s: Skipping notification - Already notified", newJob.Name)
-				return
-			}
-
-			// Only proceed for newly succeeded or newly failed
-			if !((newSucceeded && !oldSucceeded) || (newFailed && !oldFailed)) {
 				return
 			}
 
@@ -216,7 +197,7 @@ func NewController(
 				Annotations: newJob.Spec.Template.Annotations,
 			}
 
-			if newSucceeded && !oldSucceeded {
+			if newSucceeded {
 				klog.Infof("Job succeeded: Name: %s: Status: %v", newJob.Name, newJob.Status)
 				for name, n := range notifications {
 					if err := n.NotifySuccess(messageParam); err != nil {
@@ -242,9 +223,7 @@ func NewController(
 				}
 			}
 
-			isCompleted := isCompletedJob(kubeclientset, newJob)
-			klog.Infof("Job %s: Setting notified flag to %t", newJob.Name, isCompleted)
-			notifiedJobs.Store(newJob.Name, isCompleted)
+			notifiedJobs.Store(newJob.Name, true)
 		},
 		DeleteFunc: func(obj any) {
 			deletedJob := obj.(*batchv1.Job)
@@ -287,34 +266,27 @@ func (c *Controller) Run(stopCh <-chan struct{}) error {
 	return nil
 }
 
-func isCompletedJob(kubeclientset kubernetes.Interface, job *batchv1.Job) bool {
+// jobFinishedTransition reports whether the job reached its terminal
+// Complete or Failed condition between oldJob and newJob.
+func jobFinishedTransition(oldJob, newJob *batchv1.Job) (succeeded, failed bool) {
+	succeeded = !jobConditionTrue(oldJob, batchv1.JobComplete) && jobConditionTrue(newJob, batchv1.JobComplete)
+	failed = !jobConditionTrue(oldJob, batchv1.JobFailed) && jobConditionTrue(newJob, batchv1.JobFailed)
+	return succeeded, failed
+}
 
-	if job.Status.Succeeded == intTrue {
-		return true
+func jobConditionTrue(job *batchv1.Job, conditionType batchv1.JobConditionType) bool {
+	for _, c := range job.Status.Conditions {
+		if c.Type == conditionType && c.Status == corev1.ConditionTrue {
+			return true
+		}
 	}
-
-	labelSelector := metav1.LabelSelector{MatchLabels: map[string]string{searchLabel: string(job.UID)}}
-
-	jobPodList, err := kubeclientset.CoreV1().Pods(job.Namespace).List(context.TODO(), metav1.ListOptions{
-		LabelSelector: labels.Set(labelSelector.MatchLabels).String(),
-		Limit:         int64(*job.Spec.BackoffLimit + 1),
-	})
-
-	if err != nil {
-		return true
-	}
-
-	if jobPodList.Items != nil && len(jobPodList.Items) != int(*job.Spec.BackoffLimit)+1 {
-		return false
-	}
-	return true
+	return false
 }
 
 func getPodFromControllerUID(kubeclientset kubernetes.Interface, job *batchv1.Job) (corev1.Pod, error) {
 	labelSelector := metav1.LabelSelector{MatchLabels: map[string]string{searchLabel: string(job.UID)}}
 	jobPodList, err := kubeclientset.CoreV1().Pods(job.Namespace).List(context.TODO(), metav1.ListOptions{
 		LabelSelector: labels.Set(labelSelector.MatchLabels).String(),
-		Limit:         int64(*job.Spec.BackoffLimit) + 1,
 	})
 	if err != nil {
 		return corev1.Pod{}, err
@@ -325,7 +297,14 @@ func getPodFromControllerUID(kubeclientset kubernetes.Interface, job *batchv1.Jo
 	if len(jobPodList.Items) == 0 {
 		return corev1.Pod{}, fmt.Errorf("failed get pod list jobPodList.Items): %v", jobPodList.Items)
 	}
-	jobPod := jobPodList.Items[len(jobPodList.Items)-1]
+	// Pods are listed by name, which has a random suffix, so pick the most
+	// recently created attempt explicitly.
+	jobPod := jobPodList.Items[0]
+	for _, p := range jobPodList.Items[1:] {
+		if !p.CreationTimestamp.Before(&jobPod.CreationTimestamp) {
+			jobPod = p
+		}
+	}
 	return jobPod, nil
 }
 
