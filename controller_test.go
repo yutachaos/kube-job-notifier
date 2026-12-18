@@ -10,6 +10,7 @@ import (
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	core "k8s.io/client-go/testing"
@@ -493,4 +494,50 @@ func TestDeletedJobFromObj(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWaitForJobPod(t *testing.T) {
+	orig := jobPodLookupBackoff
+	jobPodLookupBackoff = wait.Backoff{Duration: time.Millisecond, Factor: 1, Steps: 3}
+	defer func() { jobPodLookupBackoff = orig }()
+
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default", UID: "test-uid"}}
+	pod := v1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "test-job-abcde", Labels: map[string]string{searchLabel: "test-uid"}}}
+
+	newClient := func(emptyLists int) (*fake.Clientset, *int) {
+		calls := 0
+		fakeClient := &fake.Clientset{}
+		fakeClient.AddReactor("list", "pods", func(action core.Action) (handled bool, ret runtime.Object, err error) {
+			calls++
+			if calls <= emptyLists {
+				return true, &v1.PodList{}, nil
+			}
+			return true, &v1.PodList{Items: []v1.Pod{pod}}, nil
+		})
+		return fakeClient, &calls
+	}
+
+	t.Run("returns pod once the job controller creates it", func(t *testing.T) {
+		fakeClient, calls := newClient(2)
+		got, err := waitForJobPod(fakeClient, job)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.Name != pod.Name {
+			t.Errorf("expected %s, got %s", pod.Name, got.Name)
+		}
+		if *calls != 3 {
+			t.Errorf("expected 3 list calls, got %d", *calls)
+		}
+	})
+
+	t.Run("returns last error when no pod appears", func(t *testing.T) {
+		fakeClient, calls := newClient(100)
+		if _, err := waitForJobPod(fakeClient, job); err == nil {
+			t.Fatal("expected error, got nil")
+		}
+		if *calls != 3 {
+			t.Errorf("expected 3 list calls, got %d", *calls)
+		}
+	})
 }

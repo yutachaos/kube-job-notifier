@@ -19,6 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 	batchesinformers "k8s.io/client-go/informers/batch/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -110,7 +111,7 @@ func NewController(
 
 			klog.Infof("Job started: %v", newJob.Status)
 
-			jobPod, err := getPodFromControllerUID(kubeclientset, newJob)
+			jobPod, err := waitForJobPod(kubeclientset, newJob)
 			if err != nil {
 				klog.Errorf("Get pods failed: %v", err)
 				return
@@ -295,6 +296,25 @@ func jobConditionTrue(job *batchv1.Job, conditionType batchv1.JobConditionType) 
 		}
 	}
 	return false
+}
+
+// jobPodLookupBackoff bounds how long the start notification waits for the
+// job controller to create the first pod.
+var jobPodLookupBackoff = wait.Backoff{Duration: time.Second, Factor: 2, Steps: 6}
+
+// waitForJobPod retries getPodFromControllerUID because a job is often added
+// before the job controller has created its pod.
+func waitForJobPod(clientset kubernetes.Interface, job *batchv1.Job) (corev1.Pod, error) {
+	var pod corev1.Pod
+	var lastErr error
+	err := wait.ExponentialBackoff(jobPodLookupBackoff, func() (bool, error) {
+		pod, lastErr = getPodFromControllerUID(clientset, job)
+		return lastErr == nil, nil
+	})
+	if err != nil {
+		return corev1.Pod{}, lastErr
+	}
+	return pod, nil
 }
 
 func getPodFromControllerUID(kubeclientset kubernetes.Interface, job *batchv1.Job) (corev1.Pod, error) {
