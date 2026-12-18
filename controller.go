@@ -101,7 +101,7 @@ func NewController(
 				return
 			}
 
-			if v, ok := notifiedJobs.Load(newJob.Name); ok && v.(bool) {
+			if v, ok := notifiedJobs.Load(newJob.UID); ok && v.(bool) {
 				return
 			}
 
@@ -154,7 +154,7 @@ func NewController(
 				return
 			}
 
-			if v, ok := notifiedJobs.Load(newJob.Name); ok && v.(bool) {
+			if v, ok := notifiedJobs.Load(newJob.UID); ok && v.(bool) {
 				klog.Infof("Job %s: Skipping notification - Already notified", newJob.Name)
 				return
 			}
@@ -217,7 +217,7 @@ func NewController(
 				}
 			}
 
-			notifiedJobs.Store(newJob.Name, true)
+			notifiedJobs.Store(newJob.UID, true)
 		},
 		DeleteFunc: func(obj any) {
 			deletedJob, ok := deletedJobFromObj(obj)
@@ -225,7 +225,7 @@ func NewController(
 				klog.Errorf("Unexpected object on job delete: %T", obj)
 				return
 			}
-			notifiedJobs.Delete(deletedJob.Name)
+			notifiedJobs.Delete(deletedJob.UID)
 		},
 	}))
 
