@@ -247,7 +247,11 @@ func NewController(
 			notifiedJobs.Store(newJob.Name, isCompleted)
 		},
 		DeleteFunc: func(obj any) {
-			deletedJob := obj.(*batchv1.Job)
+			deletedJob, ok := deletedJobFromObj(obj)
+			if !ok {
+				klog.Errorf("Unexpected object on job delete: %T", obj)
+				return
+			}
 			notifiedJobs.Delete(deletedJob.Name)
 		},
 	}))
@@ -267,6 +271,16 @@ func asyncHandler(h cache.ResourceEventHandlerFuncs) cache.ResourceEventHandlerF
 		},
 		DeleteFunc: h.DeleteFunc,
 	}
+}
+
+// deletedJobFromObj unwraps the tombstone the informer delivers when a job
+// was deleted while the watch was disconnected.
+func deletedJobFromObj(obj any) (*batchv1.Job, bool) {
+	if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+		obj = tombstone.Obj
+	}
+	job, ok := obj.(*batchv1.Job)
+	return job, ok
 }
 
 // Run is Kubernetes Controller execute method

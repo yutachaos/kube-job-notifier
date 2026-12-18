@@ -543,3 +543,30 @@ func TestAsyncHandlerDoesNotBlock(t *testing.T) {
 		t.Error("expected delete handler to run synchronously")
 	}
 }
+
+func TestDeletedJobFromObj(t *testing.T) {
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "test-job"}}
+
+	tests := []struct {
+		name   string
+		obj    any
+		wantOK bool
+	}{
+		{"job", job, true},
+		{"tombstone with job", cache.DeletedFinalStateUnknown{Key: "default/test-job", Obj: job}, true},
+		{"tombstone with unexpected object", cache.DeletedFinalStateUnknown{Key: "default/test-pod", Obj: &v1.Pod{}}, false},
+		{"unexpected object", &v1.Pod{}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := deletedJobFromObj(tt.obj)
+			if ok != tt.wantOK {
+				t.Fatalf("expected ok=%t, got %t", tt.wantOK, ok)
+			}
+			if ok && got.Name != "test-job" {
+				t.Errorf("expected test-job, got %s", got.Name)
+			}
+		})
+	}
+}
