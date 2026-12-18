@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -12,6 +13,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	core "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/cache"
 	utilpointer "k8s.io/utils/pointer"
 )
 
@@ -511,4 +513,33 @@ func TestWaitForPodRunning(t *testing.T) {
 			t.Fatal("expected error, got nil")
 		}
 	})
+}
+
+func TestAsyncHandlerDoesNotBlock(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	deleted := false
+	h := asyncHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    func(obj any) { <-release },
+		UpdateFunc: func(oldObj, newObj any) { <-release },
+		DeleteFunc: func(obj any) { deleted = true },
+	})
+
+	done := make(chan struct{})
+	go func() {
+		h.OnAdd(&batchv1.Job{}, false)
+		h.OnUpdate(&batchv1.Job{}, &batchv1.Job{})
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("handler blocked on a slow add/update")
+	}
+
+	h.OnDelete(&batchv1.Job{})
+	if !deleted {
+		t.Error("expected delete handler to run synchronously")
+	}
 }
