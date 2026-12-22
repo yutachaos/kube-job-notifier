@@ -31,7 +31,7 @@ spec:
               mountPath: /var/run/datadog
               readOnly: true
           # End
-          image: yutachaos/kube-job-notifier:v0.0.5
+          image: yutachaos/kube-job-notifier:v0.0.43
           env:
             - name: SLACK_TOKEN
               value: "YOUR SLACK TOKEN"
