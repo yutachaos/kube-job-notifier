@@ -158,20 +158,8 @@ func NewController(
 				return
 			}
 
-			jobPod, err := getPodFromControllerUID(kubeclientset, newJob)
-			if err != nil {
-				klog.Errorf("Get pods failed: %v", err)
-				return
-			}
-
-			if err = waitForPodRunning(kubeclientset, jobPod); err != nil {
-				klog.Errorf("Error waiting for pod to become running: %v", err)
-				return
-			}
-
 			annotations := newJob.Spec.Template.Annotations
-			lm := getLogMode(annotations, logModeAnnotationName)
-			jobLogStr := getJobLogs(kubeclientset, jobPod, cronJobName, lm)
+			jobLogStr := getFinishedJobLogs(kubeclientset, newJob, cronJobName)
 
 			messageParam := notification.MessageTemplateParam{
 				JobName:        newJob.Name,
@@ -341,6 +329,19 @@ func getCronJobNameFromOwnerReferences(job *batchv1.Job) string {
 		}
 	}
 	return ""
+}
+
+// getFinishedJobLogs returns the logs of the job's latest pod, or "" when no
+// pod is found so that the result is still notified. It does not wait for the
+// pod to run: the job has already finished, and a pod that never started
+// (e.g. killed by activeDeadlineSeconds while Pending) is deleted.
+func getFinishedJobLogs(clientset kubernetes.Interface, job *batchv1.Job, cronJobName string) string {
+	jobPod, err := getPodFromControllerUID(clientset, job)
+	if err != nil {
+		klog.Errorf("Get pods failed, notifying without logs: %v", err)
+		return ""
+	}
+	return getJobLogs(clientset, jobPod, cronJobName, getLogMode(job.Spec.Template.Annotations, logModeAnnotationName))
 }
 
 func getLogMode(annotations map[string]string, annotationName string) logMode {

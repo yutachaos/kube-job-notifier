@@ -533,3 +533,24 @@ func TestReadTail(t *testing.T) {
 		}
 	})
 }
+
+func TestGetFinishedJobLogs(t *testing.T) {
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "test-job", Namespace: "default", UID: "test-uid"}}
+
+	t.Run("returns logs of the job pod", func(t *testing.T) {
+		pod := &v1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-job-abcde", Namespace: "default", Labels: map[string]string{searchLabel: "test-uid"}},
+			Spec:       v1.PodSpec{Containers: []v1.Container{{Name: "main"}}},
+			Status:     v1.PodStatus{Phase: v1.PodPending},
+		}
+		if got := getFinishedJobLogs(fake.NewSimpleClientset(pod), job, ""); got != "fake logs" {
+			t.Errorf("expected fake logs, got %q", got)
+		}
+	})
+
+	t.Run("returns empty logs when the pod is gone", func(t *testing.T) {
+		if got := getFinishedJobLogs(fake.NewSimpleClientset(), job, ""); got != "" {
+			t.Errorf("expected empty logs, got %q", got)
+		}
+	})
+}
