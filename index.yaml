@@ -2,6 +2,19 @@ apiVersion: v1
 entries:
   kube-job-notifier:
   - apiVersion: v2
+    appVersion: v0.0.44
+    created: "2026-12-22T00:53:13.703353185Z"
+    description: A Helm chart for Kubernetes
+    digest: 7ec929d76ed8ae7531aac5896927fb01560ca6cfc2c523a8a86ea908e4f0816c
+    maintainers:
+    - email: bumplive@gmail.com
+      name: yutachaos
+    name: kube-job-notifier
+    type: application
+    urls:
+    - https://github.com/yutachaos/kube-job-notifier/releases/download/kube-job-notifier-0.1.18/kube-job-notifier-0.1.18.tgz
+    version: 0.1.18
+  - apiVersion: v2
     appVersion: v0.0.42
     created: "2026-12-22T00:07:17.651868604Z"
     description: A Helm chart for Kubernetes
@@ -229,4 +242,4 @@ entries:
     urls:
     - https://github.com/yutachaos/kube-job-notifier/releases/download/kube-job-notifier-0.1.0/kube-job-notifier-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-22T00:07:17.651950176Z"
+generated: "2026-12-22T00:53:13.703530796Z"
