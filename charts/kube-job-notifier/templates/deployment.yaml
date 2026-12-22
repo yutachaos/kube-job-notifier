@@ -5,9 +5,7 @@ metadata:
   labels:
     {{- include "kube-job-notifier.labels" . | nindent 4 }}
 spec:
-  {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
-  {{- end }}
   selector:
     matchLabels:
       {{- include "kube-job-notifier.selectorLabels" . | nindent 6 }}
